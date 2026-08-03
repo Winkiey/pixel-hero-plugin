@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>无畏契约 · 捷风（Jett）像素特工互动插件</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    background: radial-gradient(1200px 600px at 50% -10%, #16323f 0%, #0b1a22 55%, #060d12 100%);
+    color: #d9eef5; display: flex; flex-direction: column; align-items: center;
+    padding: 28px 16px 60px;
+  }
+  h1 { font-size: 22px; letter-spacing: 2px; margin: 8px 0 4px; font-weight: 700; }
+  h1 .accent { color: #53c7e0; }
+  p.sub { margin: 0 0 18px; opacity: .7; font-size: 13px; }
+
+  /* 插件挂载舞台：插件会占满此容器 */
+  #jett-stage {
+    width: min(680px, 92vw); height: 420px;
+    border-radius: 16px; overflow: hidden;
+    border: 1px solid rgba(83,199,224,.25);
+    background:
+      linear-gradient(rgba(83,199,224,.06) 1px, transparent 1px) 0 0/100% 28px,
+      linear-gradient(90deg, rgba(83,199,224,.06) 1px, transparent 1px) 0 0/28px 100%,
+      rgba(10,25,32,.5);
+    box-shadow: 0 20px 60px rgba(0,0,0,.5), inset 0 0 80px rgba(83,199,224,.05);
+  }
+
+  .panel { margin-top: 18px; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  button {
+    font: 13px/1 monospace; cursor: pointer; padding: 9px 14px; border-radius: 8px;
+    color: #d9eef5; background: rgba(83,199,224,.12); border: 1px solid rgba(83,199,224,.35);
+    transition: .15s;
+  }
+  button:hover { background: rgba(83,199,224,.25); transform: translateY(-1px); }
+  button.danger { background: rgba(224,83,83,.12); border-color: rgba(224,83,83,.4); }
+  button.danger:hover { background: rgba(224,83,83,.25); }
+
+  .hero-grid {
+    margin-top: 16px; width: min(680px, 92vw);
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px;
+  }
+  .hero-grid button { padding: 8px 4px; font-size: 12px; }
+  .hero-grid button.active { background: rgba(83,199,224,.4); border-color: #53c7e0; }
+
+  code.block {
+    display:block; margin-top:22px; width:min(680px,92vw);
+    background:#081218; border:1px solid rgba(83,199,224,.2); border-radius:10px;
+    padding:14px 16px; font:12px/1.6 monospace; color:#9fd8e6; white-space:pre; overflow:auto;
+  }
+</style>
+</head>
+<body>
+  <h1>无畏契约 · <span class="accent">像素特工</span>互动插件</h1>
+  <p class="sub">WASD / 方向键移动 · 空格 / 点击跳跃 · Q / E 或顶部 ◀ ▶ 切换特工 · 可拖拽 · 透明背景可叠加任意网页</p>
+
+  <!-- 插件挂载点 -->
+  <div id="jett-stage"></div>
+
+  <div class="panel">
+    <button id="btn-jump">触发跳跃</button>
+    <button id="btn-auto">自动游走：开</button>
+    <button id="btn-theme">切换主题</button>
+    <button id="btn-scale">切换大小</button>
+    <button id="btn-destroy" class="danger">销毁插件</button>
+    <button id="btn-reinit">重新初始化</button>
+  </div>
+
+  <!-- 特工选择网格（演示 setHero API；插件顶部也内置了 ◀ ▶ 切换器） -->
+  <div class="hero-grid" id="hero-grid"></div>
+
+  <code class="block">// 嵌入任意网页只需两行：
+&lt;div id="jett-stage" style="width:680px;height:420px"&gt;&lt;/div&gt;
+&lt;script src="jett-plugin.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+  var hero = JettHero.init('#jett-stage', { hero: 'jett', theme: 'dark' });
+  hero.setHero('neon');   // 随时切换特工（带过渡动画）
+&lt;/script&gt;</code>
+
+<script src="jett-plugin.js"></script>
+<script>
+  var fits = [0.45, 0.62, 0.8], si = 1;
+  var theme = 'dark';
+  var inst = null;
+
+  function highlight(id) {
+    grid.querySelectorAll('button').forEach(function (x) { x.classList.toggle('active', x.dataset.id === id); });
+  }
+
+  function boot() {
+    inst = JettHero.init('#jett-stage', {
+      hero: 'jett',          // 初始特工（来自内置清单，对应 pictures/捷风jett.jpg）
+      autoFit: true,
+      fitRatio: fits[si],
+      theme: theme,
+      moveSpeed: 180,
+      startX: 0.5,
+      startY: 0.82,
+      onHeroChange: function (info) { highlight(info.id); }  // 任何方式切换后同步网格高亮
+    });
+  }
+  boot();
+
+  // 特工选择网格：演示 setHero API（高亮由 onHeroChange 统一同步）
+  var grid = document.getElementById('hero-grid');
+  JettHero.listHeroes().forEach(function (h) {
+    var b = document.createElement('button');
+    b.textContent = h.name;
+    b.dataset.id = h.id;
+    b.onclick = function () { if (inst) inst.setHero(h.id); };
+    grid.appendChild(b);
+  });
+  highlight('jett');
+
+  document.getElementById('btn-jump').onclick = function () { inst && inst.jump(); };
+  document.getElementById('btn-auto').onclick = function () {
+    if (!inst) return;
+    inst.opt.autopilot.enabled = !inst.opt.autopilot.enabled;
+    this.textContent = '自动游走：' + (inst.opt.autopilot.enabled ? '开' : '关');
+  };
+  document.getElementById('btn-theme').onclick = function () {
+    theme = theme === 'dark' ? 'light' : 'dark';
+    document.getElementById('jett-stage').setAttribute('data-jett-theme', theme);
+  };
+  document.getElementById('btn-scale').onclick = function () {
+    si = (si + 1) % fits.length;
+    if (inst) { inst.opt.fitRatio = fits[si]; inst._prepareDisplay(); }
+  };
+  document.getElementById('btn-destroy').onclick = function () { JettHero.destroy(inst); inst = null; };
+  document.getElementById('btn-reinit').onclick = function () { if (!inst) boot(); };
+</script>
+</body>
+</html>
