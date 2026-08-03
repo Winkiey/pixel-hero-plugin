@@ -11,6 +11,10 @@ npm 无所谓 · 构建 无所谓 · 框架 无所谓
 <script src="jett-plugin.js"></script>  ← 就这一行
 ```
 
+### 🚀 在线演示
+
+**https://winkiey.github.io/pixel-hero-plugin/** —— 点击即可体验 24 位特工展示（无需安装，浏览器直接打开）。
+
 </div>
 
 ---
