@@ -56,7 +56,7 @@
    * color 为每张图对应的主题色（取自原图背景色），用于粒子/光晕；
    * 浏览器无法扫描目录，新增特工请用 JettHero.addHero 动态添加。
    */
-  var SPRITE_VER = 8;   // 素材版本号：重跑 preprocess.py 后递增，用于破除浏览器图片缓存
+  var SPRITE_VER = 9;   // 素材版本号：重跑 preprocess.py 后递增，用于破除浏览器图片缓存
   var HEROES = [
     { id: 'jett',      name: '捷风',   src: 'pictures/捷风jett-cut.png',     color: [61, 182, 193] },
     { id: 'phoenix',   name: '不死鸟', src: 'pictures/不死鸟phoenix-cut.png', color: [218, 92, 33] },
@@ -523,7 +523,11 @@
     // 取消上一张未完成的加载（切太快时防止旧回调覆盖新图）
     var oldImg = this._preloadImg;
     if (oldImg) { oldImg.onload = oldImg.onerror = null; }
-    var img = new Image();
+
+    // 优先使用预加载缓存（_preloadAll 已把图片拉进浏览器缓存）
+    var cached = this._imgCache && this._imgCache[hero.id];
+
+    var img = cached || new Image();
     this._preloadImg = img;
     if (httpEnv()) img.crossOrigin = 'anonymous';
     img.onload = function () {
@@ -551,7 +555,7 @@
       console.error('[JettHero] 特工图片加载失败：' + hero.src);
       if (self.pendingHero === pending) self._rollbackHero(prevId);
     };
-    img.src = hero.src + '?v=' + SPRITE_VER;   // 带版本号破除浏览器缓存（file:// 下忽略 query）
+    if (!cached) img.src = hero.src + '?v=' + SPRITE_VER;   // 缓存命中时无需重设 src
   };
 
   /* 切换失败回滚：恢复原特工，清理挂起状态 */
@@ -739,6 +743,46 @@
       self._raf = requestAnimationFrame(loop);
     }
     this._raf = requestAnimationFrame(loop);
+    // 初始特工加载完成后，空闲时预加载其余所有特工图，切换即秒开
+    this._preloadAll();
+  };
+
+  /*
+   * 全量预加载：把清单里尚未加载的特工图用 new Image() 提前拉进浏览器缓存。
+   * 之后 setHero 切换时，图片已在 HTTP 缓存/内存中，省去每次 0.4~0.7s 的网络
+   * 延迟（GitHub Pages 上尤其明显）。分批串行加载，避免一次性并发占满带宽。
+   */
+  JettInstance.prototype._preloadAll = function () {
+    var self = this, o = this.opt;
+    if (!this._heroesEnabled || !this._heroList.length) return;
+    var queue = [];
+    for (var i = 0; i < this._heroList.length; i++) {
+      var h = this._heroList[i];
+      if (h.id !== this.heroId && !self._imgCache[h.id]) queue.push(h);
+    }
+    this._imgCache = this._imgCache || {};
+    var idx = 0;
+    function next() {
+      if (self.destroyed) return;
+      if (idx >= queue.length) return;
+      var hero = queue[idx++];
+      var img = new Image();
+      img.crossOrigin = httpEnv() ? 'anonymous' : undefined;
+      img.onload = function () {
+        self._imgCache[hero.id] = img;   // 缓存已完成加载的图片
+        next();
+      };
+      img.onerror = function () { next(); };   // 加载失败不阻塞后续
+      img.src = hero.src + '?v=' + SPRITE_VER;
+    }
+    // 空闲时启动，避免与首屏渲染抢资源
+    var start = function () { next(); };
+    if (window.requestIdleCallback) {
+      var id = window.requestIdleCallback(start, { timeout: 2000 });
+      this._idleCb = id;
+    } else {
+      setTimeout(start, 300);
+    }
   };
 
   JettInstance.prototype._clampToBounds = function () {
@@ -1038,6 +1082,7 @@
   JettInstance.prototype.destroy = function () {
     this.destroyed = true;
     if (this._raf) cancelAnimationFrame(this._raf);
+    if (this._idleCb !== undefined && window.cancelIdleCallback) window.cancelIdleCallback(this._idleCb);
     var b = this._bound;
     window.removeEventListener('resize', b.resize);
     window.removeEventListener('keydown', b.keydown);
