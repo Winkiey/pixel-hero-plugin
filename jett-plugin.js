@@ -56,7 +56,7 @@
    * color 为每张图对应的主题色（取自原图背景色），用于粒子/光晕；
    * 浏览器无法扫描目录，新增特工请用 JettHero.addHero 动态添加。
    */
-  var SPRITE_VER = 7;   // 素材版本号：重跑 preprocess.py 后递增，用于破除浏览器图片缓存
+  var SPRITE_VER = 8;   // 素材版本号：重跑 preprocess.py 后递增，用于破除浏览器图片缓存
   var HEROES = [
     { id: 'jett',      name: '捷风',   src: 'pictures/捷风jett-cut.png',     color: [61, 182, 193] },
     { id: 'phoenix',   name: '不死鸟', src: 'pictures/不死鸟phoenix-cut.png', color: [218, 92, 33] },

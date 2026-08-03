@@ -94,22 +94,22 @@ def flood_fill_bg(w, h, key, px):
     """
     白边围栏 + 洪水填充删背景。返回被判定为背景的像素集合（bool 二维表）。
     从四边蔓延：只蔓延「非白色且颜色接近背景键色」的像素。
-    关键：把白色描边【膨胀 2px】当作屏障（barrier）。白描边本身有细小缺口
+    关键：把白色描边【膨胀 4px】当作屏障（barrier）。白描边本身有细小缺口
     （暮蝶/奇乐等），膨胀能焊住缺口，防止背景从缺口漏进角色内部把头发/身体
     啃出洞。白色与膨胀区内的像素一律不删除、不参与蔓延。
     """
     # 白色描边
     white = [[px[x, y][0] > WHITE_T and px[x, y][1] > WHITE_T and px[x, y][2] > WHITE_T for x in range(w)] for y in range(h)]
-    # 膨胀 2px 作屏障
+    # 膨胀 4px 作屏障
     barrier = [[False] * w for _ in range(h)]
     for y in range(h):
         for x in range(w):
             if white[y][x]:
-                for dy in range(-2, 3):
+                for dy in range(-4, 5):
                     ny = y + dy
                     if not (0 <= ny < h):
                         continue
-                    for dx in range(-2, 3):
+                    for dx in range(-4, 5):
                         nx = x + dx
                         if 0 <= nx < w:
                             barrier[ny][nx] = True
@@ -249,6 +249,173 @@ def fill_holes(w, h, pr, src_px):
                     pr[x, y] = (r, g, b, 255)
 
 
+def remove_watermark(w, h, key, px):
+    """
+    清理「颜色接近背景色、但独立成岛」的水印残留。
+    背景 flood-fill 后，角落水印（如贤者左上角的浅青色字）因颜色偏离背景键色
+    而未被删除，形成孤立小岛。这里把「颜色接近背景色 + 通过非白色像素连到图片
+    边缘」的像素统一删除：以背景色为种子，从四边蔓延，只蔓延颜色接近背景的
+    像素（角色被白色描边/本体颜色隔断，不会蔓延到）。
+    """
+    T2 = T_FILL * T_FILL * 3
+    marked = [[False] * w for _ in range(h)]
+    dq = deque()
+    for y in range(h):
+        for x in (0, w - 1):
+            if not marked[y][x] and dist2(px[x, y], key) < T2:
+                marked[y][x] = True
+                dq.append((x, y))
+    for x in range(w):
+        for y in (0, h - 1):
+            if not marked[y][x] and dist2(px[x, y], key) < T2:
+                marked[y][x] = True
+                dq.append((x, y))
+    while dq:
+        x, y = dq.popleft()
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < w and 0 <= ny < h and not marked[ny][nx] and dist2(px[nx, ny], key) < T2:
+                marked[ny][nx] = True
+                dq.append((nx, ny))
+    return marked
+
+
+def remove_top_watermark(w, h, key, px):
+    """
+    清理「紧贴顶部边缘」的水印文字（如贤者左上角浅色字）。
+    水印像素颜色偏离背景键色、且在 flood-fill 时被当作背景外侧而保留。
+    这里从顶行向下 flood-fill，只蔓延「连到顶部边缘 + 颜色接近背景色」的像素
+    （水印文字正是如此）。角色主体被白色描边/本体颜色隔断，不会被蔓延到。
+    """
+    T2 = T_FILL * T_FILL * 3
+    marked = [[False] * w for _ in range(h)]
+    dq = deque()
+    # 顶部一行作为种子
+    for x in range(w):
+        if not marked[0][x] and dist2(px[x, 0], key) < T2:
+            marked[0][x] = True
+            dq.append((x, 0))
+    while dq:
+        x, y = dq.popleft()
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < w and 0 <= ny < h and not marked[ny][nx] and dist2(px[nx, ny], key) < T2:
+                marked[ny][nx] = True
+                dq.append((nx, ny))
+    return marked
+
+
+def keep_main_component(w, h, pr, absorb=True):
+    """
+    只保留「最大连通域」，删掉其余孤立小块。
+    用途：清除角落水印文字等独立小岛（如贤者左上角水印，是 20 像素左右、
+    紧贴顶部边缘、与角色不连通的碎片）。角色主体是最大连通域，会被保留；
+    若角色本身被分割成多块（如幽影头/身分离），且这些块与最大块在包围盒
+    投影上重叠，则一并保留（absorb=True）。
+    """
+    # 标记不透明像素
+    vis = [[False] * w for _ in range(h)]
+    comps = []  # (size, pixel_list)
+    for sy in range(h):
+        for sx in range(w):
+            if pr[sx, sy][3] <= 10 or vis[sy][sx]:
+                continue
+            dq = deque([(sx, sy)])
+            vis[sy][sx] = True
+            size = 0
+            minx = miny = w
+            maxx = maxy = -1
+            pxlist = []
+            while dq:
+                x, y = dq.popleft()
+                size += 1
+                pxlist.append((x, y))
+                minx = min(minx, x); maxx = max(maxx, x)
+                miny = min(miny, y); maxy = max(maxy, y)
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < w and 0 <= ny < h and pr[nx, ny][3] > 10 and not vis[ny][nx]:
+                        vis[ny][nx] = True
+                        dq.append((nx, ny))
+            comps.append({'size': size, 'px': pxlist, 'minx': minx, 'miny': miny, 'maxx': maxx, 'maxy': maxy})
+    if not comps:
+        return
+    comps.sort(key=lambda c: -c['size'])
+    main = comps[0]
+    ux1, uy1, ux2, uy2 = main['minx'], main['miny'], main['maxx'], main['maxy']
+    rest = comps[1:]
+    # 先吸收与主包围盒重叠的块（角色被分割的碎片）。
+    # 面积过小的块（< 主体 1.5%）视为水印/噪点小岛，直接删除；
+    # 其余与主体投影重叠的块视为角色碎片，保留。
+    main_area = main['size']
+    keep_comp = [main]
+    if absorb:
+        merged = True
+        while merged and rest:
+            merged = False
+            keep2 = []
+            for c in rest:
+                # 过小的块 = 水印/噪点（如贤者左上角水印，约 200px，主体 9万）
+                if c['size'] < main_area * 0.015:
+                    continue
+                overlap = (c['minx'] <= ux2 and c['maxx'] >= ux1 and
+                           c['miny'] <= uy2 and c['maxy'] >= uy1)
+                if overlap:
+                    ux1 = min(ux1, c['minx']); uy1 = min(uy1, c['miny'])
+                    ux2 = max(ux2, c['maxx']); uy2 = max(uy2, c['maxy'])
+                    keep_comp.append(c)
+                    merged = True
+                else:
+                    keep2.append(c)
+            rest = keep2
+    # 删除未保留块的像素
+    keep_set = set()
+    for c in keep_comp:
+        for (x, y) in c['px']:
+            keep_set.add((x, y))
+    for y in range(h):
+        for x in range(w):
+            if pr[x, y][3] > 10 and (x, y) not in keep_set:
+                pr[x, y] = (0, 0, 0, 0)
+
+
+def remove_bgcolor_islands(w, h, key, pr):
+    """
+    清除「背景色小岛」：水印/装饰被删后，露出被其遮挡的纯背景色像素，它们颜色
+    接近背景键色、又与透明边缘连通，却被当成角色保留。从透明像素边缘向不透明
+    区域蔓延，删除所有「与透明连通 + 颜色接近背景色」的像素（角色本体颜色
+    偏离背景，不会被删）。
+    """
+    T2 = T_FILL * T_FILL * 3
+    # 从每个不透明像素出发：若其邻域有透明像素且颜色接近背景 → 标记删除，并蔓延
+    marked = [[False] * w for _ in range(h)]
+    dq = deque()
+    for y in range(h):
+        for x in range(w):
+            if pr[x, y][3] <= 10:
+                continue
+            if dist2(pr[x, y], key) < T2:
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < w and 0 <= ny < h and pr[nx, ny][3] <= 10:
+                        marked[y][x] = True
+                        dq.append((x, y))
+                        break
+    while dq:
+        x, y = dq.popleft()
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < w and 0 <= ny < h and not marked[ny][nx] \
+                    and pr[nx, ny][3] > 10 and dist2(pr[nx, ny], key) < T2:
+                marked[ny][nx] = True
+                dq.append((nx, ny))
+    # 删除标记像素
+    for y in range(h):
+        for x in range(w):
+            if marked[y][x]:
+                pr[x, y] = (0, 0, 0, 0)
+
+
 def main():
     entries = []
     for fname in sorted(os.listdir(SRC)):
@@ -269,6 +436,9 @@ def main():
 
         # 2) 仅清除紧贴背景的半透明白色外缘（不伤白描边本体）
         strip_white_ring(w, h, px, bg)
+
+        # 2.5) 清理独立水印岛（旧方案，保留备用）
+        # 见下方步骤 6.5 的「保留最大连通域」——那是当前生效的水印清理。
 
         # 3) 保留区域 = 非背景像素（白边围栏内一律保留）
         keep = [[not bg[y][x] for x in range(w)] for y in range(h)]
@@ -291,6 +461,12 @@ def main():
 
         # 6) 填充内部孔洞：角色内部被误抠的孤立透明像素用原图颜色填回
         fill_holes(w, h, pr, px)
+
+        # 6.5) 保留最大连通域：清除独立水印岛（如贤者左上角水印碎片）
+        keep_main_component(w, h, pr, absorb=True)
+
+        # （已回退）6.6) remove_bgcolor_islands —— 会误删暮蝶/奇乐等白色服装特工，
+        #       其「从透明边缘蔓延删背景色」逻辑过度。贤者水印由 keep_main_component 处理。
 
         outname = os.path.join(SRC, fname[:-4] + '-cut.png')
         rgba.crop((cx, cy, cx + cw, cy + ch)).save(outname)
